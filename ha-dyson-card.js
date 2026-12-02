@@ -385,22 +385,23 @@ class HaDysonCard extends HTMLElement {
       device,
       temperatureEntity: this._findEntityByRegistryKeys(sameDevice, "sensor", ["temperature"]),
       humidityEntity: this._findEntityByRegistryKeys(sameDevice, "sensor", ["humidity"]),
-      airQualityEntity: this._findEntityByRegistryKeys(sameDevice, "sensor", ["air_quality_category", "air_quality", "aqi", "pm25", "pm2_5", "pm10", "no2", "voc"]),
+      airQualityEntity: this._findEntityByRegistryKeys(sameDevice, "sensor", ["aqi_category", "air_quality_category", "air_quality", "aqi", "pm25", "pm2_5", "pm10", "no2", "voc"]),
       vocEntity: this._findEntityByRegistryKeys(sameDevice, "sensor", ["voc", "volatile_organic_compounds"]),
       hepaFilterEntity: this._findEntityByRegistryKeys(sameDevice, "sensor", ["hepa_filter_life"], ["hepa_filter_life", "hepa filter life"]),
       carbonFilterEntity: this._findEntityByRegistryKeys(sameDevice, "sensor", ["carbon_filter_life"], ["carbon_filter_life", "carbon filter life"]),
       nightModeEntity: this._findEntityByRegistryKeys(sameDevice, "switch", ["night_mode"], ["night mode", "night_mode", "nachtmodus", "nacht modus"]),
       climateEntity: this._findFirstEntity(sameDevice, "climate"),
-      oscillationSelectEntity: this._findEntityByRegistryKeys(sameDevice, "select", ["oscillation"], ["oscillation", "oszillation"]),
+      oscillationSelectEntity: this._findEntityByRegistryKeys(sameDevice, "select", ["oscillation_mode", "oscillation"], ["oscillation", "oszillation"]),
       oscillationLowEntity: this._findEntityByRegistryKeys(sameDevice, "number", ["oscillation_low_angle"], ["oscillation low angle", "oscillation low", "oszillations unterwinkel", "unterwinkel"]),
       oscillationHighEntity: this._findEntityByRegistryKeys(sameDevice, "number", ["oscillation_high_angle"], ["oscillation high angle", "oscillation high", "oszillations oberwinkel", "oberwinkel"]),
       oscillationCenterEntity: this._findEntityByRegistryKeys(sameDevice, "number", ["oscillation_center_angle"], ["oscillation center angle", "oscillation center", "oszillations mittelwinkel", "mittelwinkel"]),
-      oscillationSpanEntity: this._findEntityByRegistryKeys(sameDevice, "number", ["oscillation_angle"], ["oscillation angle", "oscillation span", "oszillationswinkel", "winkel"]),
+      oscillationSpanEntity: this._findEntityByRegistryKeys(sameDevice, "number", ["oscillation_angle_span", "oscillation_angle"], ["oscillation angle", "oscillation span", "oszillationswinkel", "winkel"]),
       sleepTimerEntity: this._findEntityByRegistryKeys(sameDevice, "number", ["sleep_timer"], ["sleep timer", "sleep_timer", "schlaftimer", "schlaf timer"]),
       relatedEntities: sameDevice
         .map((entry) => entry.entity_id)
         .filter(Boolean)
         .sort(),
+      relatedEntries: sameDevice,
     };
   }
 
@@ -437,7 +438,11 @@ class HaDysonCard extends HTMLElement {
 
   _findEntityByStableKeys(entries, domain, keys) {
     const normalizedKeys = keys.map((key) => this._normalizeSearchText(key)).filter(Boolean);
-    const matchingDomain = entries.filter((entry) => entry.entity_id?.startsWith(`${domain}.`));
+    // Disabled entities have no state; entities with a current state win over stale registry entries
+    const hasState = (entry) => Boolean(this._hass?.states?.[entry.entity_id]);
+    const matchingDomain = entries
+      .filter((entry) => entry.entity_id?.startsWith(`${domain}.`) && !entry.disabled_by)
+      .sort((left, right) => Number(hasState(right)) - Number(hasState(left)));
     for (const key of normalizedKeys) {
       const byKey = matchingDomain.find((entry) => {
         const stableFields = [entry.unique_id || "", entry.translation_key || ""];
@@ -1264,15 +1269,28 @@ class HaDysonCard extends HTMLElement {
   _sensorDetailValue(entityId) {
     const stateObj = this._stateObj(entityId);
     if (!stateObj || ["unknown", "unavailable"].includes(stateObj.state)) return null;
+    // Home Assistant's own formatting: translated states, localized numbers and units
+    if (typeof this._hass?.formatEntityState === "function") {
+      try {
+        return this._hass.formatEntityState(stateObj);
+      } catch (_error) {
+        // Fall back to the raw state below.
+      }
+    }
     const unit = stateObj.attributes?.unit_of_measurement || "";
     return `${stateObj.state}${unit}`;
   }
 
-  _sensorDetailItem(label, hints, domain = "sensor") {
-    const entityId = this._findRelatedEntitiesByHints(domain, hints)[0];
+  _sensorDetailItem(label, hints, domain = "sensor", keys = []) {
+    // Registry keys (unique_id/translation_key) do not depend on the UI language, unlike names
+    const entityId =
+      (keys.length ? this._findEntityByStableKeys(this._derived?.relatedEntries || [], domain, keys) : "") ||
+      this._findRelatedEntitiesByHints(domain, hints)[0];
     const value = this._sensorDetailValue(entityId);
     if (!entityId || !value) return null;
-    return { label, value, entityId };
+    // Tones are computed from the raw state; the display value may be translated or localized
+    const raw = this._stateObj(entityId)?.state ?? value;
+    return { label, value, raw, entityId };
   }
 
   _historyPath(entityId, hours = 24) {
@@ -1294,11 +1312,11 @@ class HaDysonCard extends HTMLElement {
         title: this._t("air_quality"),
         icon: "mdi:air-filter",
         items: [
-          this._sensorDetailItem("AQI", ["aqi", "air_quality", "air quality"]),
-          this._sensorDetailItem("PM2.5", ["pm25", "pm2_5", "p25r", "pm2.5"]),
-          this._sensorDetailItem("PM10", ["pm10", "p10r"]),
-          this._sensorDetailItem("VOC", ["voc", "vact", "va10"]),
-          this._sensorDetailItem("NO2", ["no2", "nox", "noxl"]),
+          this._sensorDetailItem("AQI", ["aqi", "air_quality", "air quality"], "sensor", ["aqi_category", "aqi"]),
+          this._sensorDetailItem("PM2.5", ["pm25", "pm2_5", "p25r", "pm2.5"], "sensor", ["pm25", "p25r"]),
+          this._sensorDetailItem("PM10", ["pm10", "p10r"], "sensor", ["pm10", "p10r"]),
+          this._sensorDetailItem("VOC", ["voc", "vact", "va10"], "sensor", ["voc"]),
+          this._sensorDetailItem("NO2", ["no2", "nox", "noxl"], "sensor", ["no2"]),
         ],
       },
     ];
@@ -1361,7 +1379,7 @@ class HaDysonCard extends HTMLElement {
   _renderInlineSensorDetails(items) {
     if (!Array.isArray(items) || !items.length) return "";
     return items.map((item) => {
-      const tone = this._sensorDetailTone(item.label, item.value);
+      const tone = this._sensorDetailTone(item.label, item.raw ?? item.value);
       const historyLabel = this._t("view_sensor_history", { sensor: item.label });
       return `
         <a class="sensor-detail-chip history-link ${tone}" href="${this._escapeHtml(this._historyPath(item.entityId))}" aria-label="${this._escapeHtml(historyLabel)}" title="${this._escapeHtml(historyLabel)}">
@@ -1391,7 +1409,7 @@ class HaDysonCard extends HTMLElement {
             </div>
             <div class="sensor-details-grid ${group.id === "air_quality" ? "compact" : ""}">
               ${group.items.map((item) => {
-                const tone = this._sensorDetailTone(item.label, item.value);
+                const tone = this._sensorDetailTone(item.label, item.raw ?? item.value);
                 const historyLabel = this._t("view_sensor_history", { sensor: item.label });
                 return `
                 <a class="sensor-detail-item history-link ${group.id === "air_quality" ? "compact" : ""} ${tone}" href="${this._escapeHtml(this._historyPath(item.entityId))}" aria-label="${this._escapeHtml(historyLabel)}" title="${this._escapeHtml(historyLabel)}">

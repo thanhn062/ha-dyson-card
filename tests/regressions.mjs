@@ -86,7 +86,7 @@ assert.match(source, /<a class="sensor-detail-chip history-link/);
 assert.match(source, /<a class="sensor-detail-item history-link/);
 assert.match(source, /view_sensor_history: "View history for \{sensor\}"/);
 assert.doesNotMatch(source, /sensor-aqi|showAqiBadge/, "AQI should not have a duplicate primary icon badge");
-assert.match(source, /_sensorDetailItem\("AQI", \["aqi", "air_quality", "air quality"\]\)/, "AQI remains available as a labeled air-quality detail");
+assert.match(source, /_sensorDetailItem\("AQI", \["aqi", "air_quality", "air quality"\], "sensor", \["aqi_category", "aqi"\]\)/, "AQI remains available as a labeled air-quality detail");
 const renderedHistoryChip = card._renderInlineSensorDetails([
   { label: "PM2.5", value: "12 µg/m³", entityId: "sensor.purificateur_dyson_pm2_5" },
   { label: "AQI", value: "Good", entityId: "sensor.purificateur_dyson_aqi" },
@@ -147,6 +147,44 @@ assert.equal(derived.oscillationSpanEntity, "number.purificateur_dyson_angle_osc
 assert.equal(derived.sleepTimerEntity, "number.purificateur_dyson_minuterie");
 assert.notEqual(derived.oscillationSpanEntity, derived.oscillationLowEntity);
 assert.equal(card._filterHistoryEntity(), "sensor.purificateur_dyson_filtre_hepa", "filter badge history follows the filter with the lowest remaining life");
+
+// hass_dyson with a German UI: names and entity ids are localized, unique_id/translation_key are not
+const germanCard = new Card();
+germanCard.setConfig({ entity: "fan.wohnung" });
+const germanRegistry = {
+  devices: [{ id: "dyson-de", name: "Wohnung" }],
+  entities: [
+    { entity_id: "fan.wohnung", device_id: "dyson-de", platform: "hass_dyson", unique_id: "SER_fan", translation_key: "dyson_fan" },
+    { entity_id: "sensor.wohnung_luftqualitatskategorie", device_id: "dyson-de", platform: "hass_dyson", unique_id: "SER_aqi_category", translation_key: "aqi_category", original_name: "Luftqualitätskategorie" },
+    { entity_id: "sensor.wohnung_luftqualitatsindex", device_id: "dyson-de", platform: "hass_dyson", unique_id: "SER_aqi", translation_key: "aqi", original_name: "Luftqualitätsindex" },
+    { entity_id: "sensor.wohnung_feinstaub_alt", device_id: "dyson-de", platform: "hass_dyson", unique_id: "SER_pm25", translation_key: "pm25", original_name: "PM2.5", disabled_by: "user" },
+    { entity_id: "sensor.wohnung_pm2_5", device_id: "dyson-de", platform: "hass_dyson", unique_id: "SER_pm25_b", translation_key: "pm25", original_name: "PM2.5" },
+    { entity_id: "select.wohnung_oszillation", device_id: "dyson-de", platform: "hass_dyson", unique_id: "SER_oscillation_mode", translation_key: "oscillation_mode", original_name: "Oszillation" },
+    { entity_id: "number.wohnung_oszillations_unterwinkel", device_id: "dyson-de", platform: "hass_dyson", unique_id: "SER_oscillation_low_angle", translation_key: "oscillation_low_angle", original_name: "Oszillations-Unterwinkel" },
+    { entity_id: "number.wohnung_winkel_spanne", device_id: "dyson-de", platform: "hass_dyson", unique_id: "SER_oscillation_angle_span", translation_key: "oscillation_angle_span", original_name: "Schwenkbereich" },
+  ],
+};
+germanCard._hass = {
+  states: {
+    "fan.wohnung": { state: "on", attributes: {} },
+    "sensor.wohnung_luftqualitatskategorie": { state: "very_poor", attributes: {} },
+    "sensor.wohnung_luftqualitatsindex": { state: "160", attributes: {} },
+    "sensor.wohnung_pm2_5": { state: "1234", attributes: { unit_of_measurement: "µg/m³" } },
+  },
+  formatEntityState: (stateObj) => ({ very_poor: "Sehr schlecht", 1234: "1.234 µg/m³" })[stateObj.state] ?? stateObj.state,
+};
+germanCard._derived = germanCard._deriveFromRegistry(germanRegistry);
+assert.equal(germanCard._derived.oscillationSelectEntity, "select.wohnung_oszillation");
+assert.equal(germanCard._derived.oscillationSpanEntity, "number.wohnung_winkel_spanne", "span is found by its translation key, not by a localized name");
+assert.notEqual(germanCard._derived.oscillationSpanEntity, germanCard._derived.oscillationLowEntity);
+const germanAqi = germanCard._sensorDetailItem("AQI", ["aqi", "air_quality", "air quality"], "sensor", ["aqi_category", "aqi"]);
+assert.equal(germanAqi.entityId, "sensor.wohnung_luftqualitatskategorie", "AQI detail is found with a localized name");
+assert.equal(germanAqi.value, "Sehr schlecht", "AQI detail shows the translated state");
+assert.equal(germanCard._sensorDetailTone(germanAqi.label, germanAqi.raw), "poor", "tone uses the raw state, not the translated text");
+const germanPm = germanCard._sensorDetailItem("PM2.5", ["pm25", "pm2_5", "p25r", "pm2.5"], "sensor", ["pm25", "p25r"]);
+assert.equal(germanPm.entityId, "sensor.wohnung_pm2_5", "disabled registry entries are skipped");
+assert.equal(germanPm.value, "1.234 µg/m³");
+assert.equal(germanCard._sensorDetailTone(germanPm.label, germanPm.raw), "poor", "a localized thousands separator does not turn a high reading green");
 
 assert.match(source, /const hideEmptyData = hideEmptySensors;/);
 assert.doesNotMatch(source, /const hideEmptyData = hideUnsupported \|\| hideEmptySensors;/);
